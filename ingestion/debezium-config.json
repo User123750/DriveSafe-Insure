@@ -1,0 +1,15 @@
+{
+  "name": "drivesafe-postgres-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "drivesafe",
+    "database.password": "drivesafe_pwd",
+    "database.dbname": "drivesafe_db",
+    "topic.prefix": "drivesafe",
+    "table.include.list": "public.conducteurs,public.vehicules,public.contrats,public.sinistres",
+    "plugin.name": "pgoutput",
+    "slot.name": "drivesafe_slot"
+  }
+}
