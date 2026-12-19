@@ -95,7 +95,35 @@ services:
     command: ["sleep", "infinity"]
     mem_limit: 1536m
 
+  airflow:
+    build: ./airflow
+    container_name: drivesafe-airflow
+    user: "0:0"
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/data/airflow.db
+      AIRFLOW__WEBSERVER__WORKERS: "1"
+      AIRFLOW__SCHEDULER__PARSING_PROCESSES: "1"
+      AIRFLOW__WEBSERVER__SECRET_KEY: "drivesafe-secret-key"
+      PYTHONPATH: /home/airflow/.local/lib/python3.11/site-packages
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - /var/run/docker.sock:/var/run/docker.sock
+      - airflow_data:/opt/airflow/data
+    command: >
+      bash -c "mkdir -p /opt/airflow/data &&
+      airflow db migrate &&
+      (airflow users create --username admin --password admin --firstname Rihab --lastname DriveSafe --role Admin --email admin@drivesafe.ma || true);
+      airflow webserver -p 8080 &
+      exec airflow scheduler"
+    mem_limit: 1200m
+
 volumes:
   spark_ivy_cache:
   minio_data:
   mlflow_data:
+  airflow_data:
