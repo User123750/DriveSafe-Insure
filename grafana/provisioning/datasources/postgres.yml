@@ -1,0 +1,17 @@
+apiVersion: 1
+
+datasources:
+  - name: DriveSafe-PostgreSQL
+    type: grafana-postgresql-datasource
+    uid: drivesafe-pg
+    access: proxy
+    url: postgres:5432
+    user: drivesafe
+    secureJsonData:
+      password: drivesafe_pwd
+    jsonData:
+      database: drivesafe_db
+      sslmode: disable
+      postgresVersion: 1500
+      timescaledb: false
+    isDefault: true

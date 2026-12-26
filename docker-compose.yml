@@ -121,9 +121,57 @@ services:
       airflow webserver -p 8080 &
       exec airflow scheduler"
     mem_limit: 1200m
+  superset:
+    build: ./superset
+    container_name: drivesafe-superset
+    user: "0:0"
+    depends_on:
+      - postgres
+    ports:
+      - "8088:8088"
+    environment:
+      SUPERSET_SECRET_KEY: "drivesafe-superset-secret-key-2026"
+      SUPERSET_LOAD_EXAMPLES: "no"
+    volumes:
+      - superset_data:/app/superset_home
+    command: >
+      bash -c "
+      superset db upgrade &&
+      (superset fab create-admin --username admin --firstname Reyane --lastname DriveSafe --email admin@drivesafe.ma --password admin || true) &&
+      superset init &&
+      gunicorn --bind 0.0.0.0:8088 --workers 1 --timeout 120 'superset.app:create_app()'
+      "
+    mem_limit: 1200m
+  monitor:
+    build: ./monitoring
+    container_name: drivesafe-monitor
+    depends_on:
+      - kafka
+      - postgres
+    restart: unless-stopped
+    mem_limit: 192m
 
+  grafana:
+    image: grafana/grafana-oss:11.1.0
+    container_name: drivesafe-grafana
+    depends_on:
+      - postgres
+      - monitor
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/drivesafe_realtime.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - grafana_data:/var/lib/grafana
+    mem_limit: 384m
 volumes:
   spark_ivy_cache:
   minio_data:
   mlflow_data:
   airflow_data:
+  superset_data:
+  grafana_data:

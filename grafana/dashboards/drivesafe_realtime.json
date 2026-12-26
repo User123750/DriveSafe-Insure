@@ -1,0 +1,147 @@
+{
+  "uid": "drivesafe-realtime",
+  "title": "DriveSafe Insure — Monitoring Temps Réel",
+  "tags": ["drivesafe", "kafka", "realtime", "alerts"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "gauge",
+      "title": "Taux de Rejets Qualité — Flux Temps Réel (%)",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "drivesafe-pg" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 20,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 3 },
+              { "color": "red", "value": 6 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(ROUND(100.0 * SUM(CASE WHEN is_rejected THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 2), 0) AS \"Rejets (%)\" FROM monitoring.telemetry_events WHERE $__timeFilter(event_ts)"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Taux de Rejets Delta / GX (Global %)",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "drivesafe-pg" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 3 },
+              { "color": "red", "value": 6 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT rejection_rate_pct AS \"Rejets Silver/GX (%)\" FROM analytics.quality_summary ORDER BY updated_at DESC LIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Alertes Critiques (Fenêtre active)",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "drivesafe-pg" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 10 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(CASE WHEN is_speed_alert THEN 1 ELSE 0 END), 0) AS \"Excès vitesse (>130)\", COALESCE(SUM(CASE WHEN is_braking_alert THEN 1 ELSE 0 END), 0) AS \"Freinages critiques\", COUNT(*) AS \"Total événements\" FROM monitoring.telemetry_events WHERE $__timeFilter(event_ts)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Débit d'Événements Kafka (par minute)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "drivesafe-pg" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "bars", "fillOpacity": 60 }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('minute', event_ts) AS time, COUNT(*) AS \"Événements / min\" FROM monitoring.telemetry_events WHERE $__timeFilter(event_ts) GROUP BY 1 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Alertes & Rejets Qualité (par minute)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "drivesafe-pg" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('minute', event_ts) AS time, SUM(CASE WHEN is_speed_alert THEN 1 ELSE 0 END) AS \"Excès vitesse (>130)\", SUM(CASE WHEN is_braking_alert THEN 1 ELSE 0 END) AS \"Freinages critiques\", SUM(CASE WHEN is_rejected THEN 1 ELSE 0 END) AS \"Rejets qualité\" FROM monitoring.telemetry_events WHERE $__timeFilter(event_ts) GROUP BY 1 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Journal des Alertes Instantanées (25 dernières alertes)",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 14 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "drivesafe-pg" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT event_ts AS \"Horodatage\", vehicle_id AS \"Véhicule\", zone AS \"Zone\", speed_kmh AS \"Vitesse (km/h)\", acceleration_ms2 AS \"Accél. (m/s²)\", CASE WHEN is_speed_alert AND is_braking_alert THEN 'EXCES_VITESSE + FREINAGE' WHEN is_speed_alert THEN 'EXCES_VITESSE (>130)' ELSE 'FREINAGE_CRITIQUE' END AS \"Type Alerte\" FROM monitoring.telemetry_events WHERE (is_speed_alert OR is_braking_alert) ORDER BY event_ts DESC LIMIT 25"
+        }
+      ]
+    }
+  ]
+}

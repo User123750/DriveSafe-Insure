@@ -7,14 +7,15 @@ from airflow.operators.python import PythonOperator
 SPARK_CONTAINER_NAME = "drivesafe-spark"
 SPARK_SUBMIT_BASE = [
     "/opt/spark/bin/spark-submit",
-    "--driver-memory", "1g",
+    "--master", "local[2]",
+    "--driver-memory", "768m",
     "--conf", "spark.jars.ivy=/tmp/.ivy2",
     "--packages",
-    "io.delta:delta-spark_2.12:3.2.0,org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262",
+    "io.delta:delta-spark_2.12:3.2.0,org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262,org.postgresql:postgresql:42.7.3",
 ]
 
 
-def run_spark_job(script_path: str):
+def run_spark_job(script_path: str, script_args: list[str] | None = None):
     """Exécute un job PySpark dans le conteneur drivesafe-spark via Docker SDK."""
     client = docker.from_env()
     try:
@@ -24,7 +25,7 @@ def run_spark_job(script_path: str):
             f"Conteneur '{SPARK_CONTAINER_NAME}' introuvable. Lance d'abord spark."
         ) from exc
 
-    cmd = SPARK_SUBMIT_BASE + [script_path]
+    cmd = SPARK_SUBMIT_BASE + [script_path] + (script_args or [])
     print(f">>> Lancement dans {SPARK_CONTAINER_NAME} : {' '.join(cmd)}")
 
     exec_result = container.exec_run(cmd, demux=False)
@@ -47,13 +48,13 @@ default_args = {
 
 with DAG(
     dag_id="drivesafe_medallion_ml_pipeline",
-    description="Pipeline Big Data DriveSafe Insure : Bronze -> Silver (RGPD) -> Gold -> MLlib/MLflow",
+    description="Pipeline Big Data DriveSafe Insure : Bronze -> Silver (RGPD) -> Gold -> MLlib/MLflow -> Superset -> VACUUM",
     default_args=default_args,
     start_date=datetime(2026, 12, 1),
     schedule="@daily",
     catchup=False,
     is_paused_upon_creation=True,
-    tags=["drivesafe", "medallion", "spark", "mllib"],
+    tags=["drivesafe", "medallion", "spark", "mllib", "superset"],
 ) as dag:
 
     check_bronze_layer = PythonOperator(
@@ -86,10 +87,27 @@ with DAG(
         op_kwargs={"script_path": "/opt/spark-apps/train_risk_model.py"},
     )
 
+    export_gold_to_postgres = PythonOperator(
+        task_id="export_gold_to_postgres",
+        python_callable=run_spark_job,
+        op_kwargs={"script_path": "/opt/spark-apps/export_gold_to_postgres.py"},
+    )
+
+    delta_vacuum_retention = PythonOperator(
+        task_id="delta_vacuum_retention",
+        python_callable=run_spark_job,
+        op_kwargs={
+            "script_path": "/opt/spark-apps/delta_vacuum.py",
+            "script_args": ["--retention-hours", "168"],
+        },
+    )
+
     (
         check_bronze_layer
         >> silver_transformation
         >> verify_silver_quality
         >> gold_analytics
         >> train_and_score_ml
+        >> export_gold_to_postgres
+        >> delta_vacuum_retention
     )

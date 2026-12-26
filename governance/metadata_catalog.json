@@ -1,0 +1,191 @@
+{
+  "catalog_name": "DriveSafe Insure — Catalogue de Métadonnées & Gouvernance RGPD",
+  "version": "1.0",
+  "updated_at": "2026-12-26",
+  "owners": ["Rihab Assouli", "Reyane Chamseddine"],
+  "architecture": "Kappa + Lakehouse Médaillon (Delta Lake sur MinIO)",
+  "gdpr_policies": {
+    "pseudonymization": {
+      "applied_at_layer": "Silver",
+      "algorithm": "SHA-256 salé (sel via variable d'environnement DRIVESAFE_GDPR_SALT)",
+      "direct_pii_dropped": ["nom", "immatriculation", "contract_id"],
+      "replacement_columns": ["nom_hash", "immatriculation_hash", "contract_id_hash"]
+    },
+    "geographic_minimization": {
+      "applied_at_layer": "Gold",
+      "rule": "Aucune coordonnée GPS fine ni identifiant nominatif dans analytics_cube ; agrégation par ville, zone et tranche d'âge."
+    },
+    "retention_and_purge": {
+      "kafka_retention_policy": "Rétention bornée pour maîtriser le coût du rejeu Kappa",
+      "delta_vacuum_script": "spark/delta_vacuum.py",
+      "production_retention_hours": 168,
+      "demo_retention_hours": 0
+    }
+  },
+  "datasets": [
+    {
+      "name": "bronze.telematics_events",
+      "layer": "Bronze",
+      "storage_path": "s3a://bronze/telematics_events",
+      "format": "Delta Lake",
+      "source": "Kafka topic telematics_events (ingestion/simulator.py)",
+      "contains_pii": true,
+      "pii_columns": ["vehicle_id", "trip_id", "zone"],
+      "quality_gate": "Aucune (stockage brut immuable incluant ~5% d'anomalies)",
+      "downstream": ["quality/gx_checks.py", "silver.telematics_events", "silver.quarantine_telematics"]
+    },
+    {
+      "name": "bronze.cdc_conducteurs",
+      "layer": "Bronze",
+      "storage_path": "s3a://bronze/cdc/conducteurs",
+      "format": "Delta Lake",
+      "source": "PostgreSQL public.conducteurs via Debezium (drivesafe.public.conducteurs)",
+      "contains_pii": true,
+      "pii_columns": ["driver_id", "nom", "age", "ville"],
+      "downstream": ["silver.conducteurs"]
+    },
+    {
+      "name": "bronze.cdc_vehicules",
+      "layer": "Bronze",
+      "storage_path": "s3a://bronze/cdc/vehicules",
+      "format": "Delta Lake",
+      "source": "PostgreSQL public.vehicules via Debezium (drivesafe.public.vehicules)",
+      "contains_pii": true,
+      "pii_columns": ["vehicle_id", "driver_id", "immatriculation"],
+      "downstream": ["silver.vehicules"]
+    },
+    {
+      "name": "bronze.cdc_contrats",
+      "layer": "Bronze",
+      "storage_path": "s3a://bronze/cdc/contrats",
+      "format": "Delta Lake",
+      "source": "PostgreSQL public.contrats via Debezium (drivesafe.public.contrats)",
+      "contains_pii": true,
+      "pii_columns": ["contract_id", "driver_id", "prime_annuelle"],
+      "downstream": ["silver.contrats"]
+    },
+    {
+      "name": "bronze.cdc_sinistres",
+      "layer": "Bronze",
+      "storage_path": "s3a://bronze/cdc/sinistres",
+      "format": "Delta Lake",
+      "source": "PostgreSQL public.sinistres via Debezium (drivesafe.public.sinistres)",
+      "contains_pii": true,
+      "pii_columns": ["claim_id", "contract_id", "montant"],
+      "downstream": ["silver.sinistres"]
+    },
+    {
+      "name": "silver.conducteurs",
+      "layer": "Silver",
+      "storage_path": "s3a://silver/conducteurs",
+      "format": "Delta Lake",
+      "source": "bronze.cdc_conducteurs",
+      "contains_pii": false,
+      "pseudonymized_columns": ["nom_hash"],
+      "dropped_columns": ["nom"],
+      "downstream": ["silver.telematics_enriched"]
+    },
+    {
+      "name": "silver.vehicules",
+      "layer": "Silver",
+      "storage_path": "s3a://silver/vehicules",
+      "format": "Delta Lake",
+      "source": "bronze.cdc_vehicules",
+      "contains_pii": false,
+      "pseudonymized_columns": ["immatriculation_hash"],
+      "dropped_columns": ["immatriculation"],
+      "downstream": ["silver.telematics_enriched"]
+    },
+    {
+      "name": "silver.contrats",
+      "layer": "Silver",
+      "storage_path": "s3a://silver/contrats",
+      "format": "Delta Lake",
+      "source": "bronze.cdc_contrats",
+      "contains_pii": false,
+      "pseudonymized_columns": ["contract_id_hash"],
+      "dropped_columns": ["contract_id"],
+      "downstream": ["silver.telematics_enriched", "gold.driver_features", "gold.trip_features"]
+    },
+    {
+      "name": "silver.sinistres",
+      "layer": "Silver",
+      "storage_path": "s3a://silver/sinistres",
+      "format": "Delta Lake",
+      "source": "bronze.cdc_sinistres",
+      "contains_pii": false,
+      "pseudonymized_columns": ["contract_id_hash"],
+      "dropped_columns": ["contract_id"],
+      "downstream": ["gold.driver_features", "gold.trip_features"]
+    },
+    {
+      "name": "silver.telematics_events",
+      "layer": "Silver",
+      "storage_path": "s3a://silver/telematics_events",
+      "format": "Delta Lake",
+      "source": "bronze.telematics_events",
+      "quality_rules": [
+        "event_id non nul et unique",
+        "vehicle_id non nul",
+        "event_ts valide",
+        "speed_kmh entre 0 et 220",
+        "acceleration_ms2 entre -15 et 15"
+      ],
+      "downstream": ["silver.telematics_enriched"]
+    },
+    {
+      "name": "silver.quarantine_telematics",
+      "layer": "Silver",
+      "storage_path": "s3a://silver/quarantine_telematics",
+      "format": "Delta Lake",
+      "source": "bronze.telematics_events (lignes rejetées)",
+      "downstream": ["Grafana (taux de rejets)"]
+    },
+    {
+      "name": "silver.telematics_enriched",
+      "layer": "Silver",
+      "storage_path": "s3a://silver/telematics_enriched",
+      "format": "Delta Lake",
+      "source": "Jointure telematics_events + vehicules + conducteurs + contrats",
+      "contains_pii": false,
+      "downstream": ["gold.analytics_cube", "gold.driver_features", "gold.trip_features"]
+    },
+    {
+      "name": "gold.analytics_cube",
+      "layer": "Gold",
+      "storage_path": "s3a://gold/analytics_cube",
+      "format": "Delta Lake",
+      "source": "silver.telematics_enriched (Spark SQL)",
+      "contains_pii": false,
+      "anonymization": "Agrégé par ville, zone, tranche_age et marque",
+      "downstream": ["Apache Superset"]
+    },
+    {
+      "name": "gold.driver_features",
+      "layer": "Gold",
+      "storage_path": "s3a://gold/driver_features",
+      "format": "Delta Lake",
+      "source": "silver.telematics_enriched + silver.sinistres + silver.contrats",
+      "contains_pii": false,
+      "downstream": ["spark/train_risk_model.py"]
+    },
+    {
+      "name": "gold.trip_features",
+      "layer": "Gold",
+      "storage_path": "s3a://gold/trip_features",
+      "format": "Delta Lake",
+      "source": "silver.telematics_enriched + silver.sinistres + silver.contrats",
+      "contains_pii": false,
+      "downstream": ["spark/train_risk_model.py"]
+    },
+    {
+      "name": "gold.driver_risk_scores",
+      "layer": "Gold (ML)",
+      "storage_path": "s3a://gold/driver_risk_scores",
+      "format": "Delta Lake",
+      "source": "gold.driver_features + gold/models/best_risk_model (Spark MLlib + MLflow)",
+      "contains_pii": false,
+      "downstream": ["Apache Superset", "Pilotage tarifaire"]
+    }
+  ]
+}
